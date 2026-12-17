@@ -54,6 +54,7 @@ cp .env.example .env
 - `lessons/`: One file per A2A topic. Each file has a `server` mode and a `client` mode. Read and edit these while learning.
   - `hello_a2a.py`: Minimal A2A server with a `get_current_time` skill, Agent Card discovery at `/.well-known/agent-card.json`, and a single REST message exchange (`POST /message:send`, no LLM).
   - `streaming_a2a.py`: World Clock server with `streaming=True` that streams `TaskStatusUpdateEvent` and `TaskArtifactUpdateEvent` updates live over `POST /message:stream` (SSE, no LLM).
+  - `multiturn_a2a.py`: Trip Packer server that asks for missing details with `TASK_STATE_INPUT_REQUIRED`, and a client that replies on the same `taskId` until the task completes (no LLM).
 - `config.py`: Provider loader (`load_provider`) and direct SDK text generation (`generate_text`) using `google-genai` for Gemini and `openai` for Ollama and Groq.
 - `providers.json`: Provider endpoints, default models, and model aliases.
 - `.env.example`: Template for the local `.env` file.
@@ -63,8 +64,8 @@ cp .env.example .env
 Each lesson builds on the one before it. Items are checked off after they are tested live.
 
 - [x] **Hello A2A (no LLM)**: [`lessons/hello_a2a.py`](lessons/hello_a2a.py). Serve an `AgentCard` with a `get_current_time` skill, discover it via `/.well-known/agent-card.json`, and send one REST message (`POST /message:send`).
-- [ ] **Streaming (SSE)**: [`lessons/streaming_a2a.py`](lessons/streaming_a2a.py). Stream `TaskStatusUpdateEvent` and `TaskArtifactUpdateEvent` updates live from server to client over `POST /message:stream`.
-- [ ] **Multi-turn and `input-required`**: Server asks a follow-up question and pauses; client replies on the same task to finish it.
+- [x] **Streaming (SSE)**: [`lessons/streaming_a2a.py`](lessons/streaming_a2a.py). Stream `TaskStatusUpdateEvent` and `TaskArtifactUpdateEvent` updates live from server to client over `POST /message:stream`.
+- [x] **Multi-turn and `input-required`**: Server asks a follow-up question and pauses; client replies on the same task to finish it.
 - [ ] **Multi-agent routing**: Host discovers two deterministic specialists on ports 9001 and 9002 and uses an LLM to pick which specialist answers each question.
 
 ## Lesson Notes
@@ -81,6 +82,13 @@ Each lesson builds on the one before it. Items are checked off after they are te
 - Setting `AgentCapabilities(streaming=True)` on the `AgentCard` and `ClientConfig(streaming=True, ...)` on the client switches `client.send_message(request)` from `POST /message:send` to `POST /message:stream` (Server-Sent Events).
 - `TaskUpdater(event_queue, context.task_id, context.context_id)` emits structured task lifecycle events: `start_work` / `update_status` (`TaskStatusUpdateEvent`), `add_artifact` (`TaskArtifactUpdateEvent` with `append` and `last_chunk`), and `complete` (`TASK_STATE_COMPLETED`). The executor must enqueue an initial `Task` (`new_task_from_user_message`) before emitting status or artifact updates.
 - Each streamed `StreamResponse` carries one payload (`status_update`, `artifact_update`, `message`, or `task`), which the client inspects live as SSE chunks arrive.
+
+### Multi-turn and `input-required`
+
+- A task is the unit of work that outlives a single request. Its `id` and `contextId` come from the first message, and the server stores it in `InMemoryTaskStore`.
+- `TaskUpdater.requires_input(...)` sets `TASK_STATE_INPUT_REQUIRED` and sends the question. The executor returns, and the task stays open.
+- To continue, the client sends a new message with the same `taskId` and `contextId` (`new_text_message(..., task_id=..., context_id=...)`). `RequestContext.current_task` then gives the executor the stored task, including its history.
+- The task reaches `TASK_STATE_COMPLETED` only when the executor calls `complete(...)`. Until then, the client should keep replying.
 
 ## License
 
