@@ -67,7 +67,8 @@ Each lesson builds on the one before it. Items are checked off after they are te
 - [x] **Hello A2A (no LLM)**: [`lessons/hello_a2a.py`](lessons/hello_a2a.py). Serve an `AgentCard` with a `get_current_time` skill, discover it via `/.well-known/agent-card.json`, and send one REST message (`POST /message:send`).
 - [x] **Streaming (SSE)**: [`lessons/streaming_a2a.py`](lessons/streaming_a2a.py). Stream `TaskStatusUpdateEvent` and `TaskArtifactUpdateEvent` updates live from server to client over `POST /message:stream`.
 - [x] **Multi-turn and `input-required`**: Server asks a follow-up question and pauses; client replies on the same task to finish it.
-- [ ] **Multi-agent routing**: Host discovers two deterministic specialists on ports 9001 and 9002 and uses an LLM to pick which specialist answers each question.
+- [x] **Multi-agent routing**: [`lessons/routing_a2a.py`](lessons/routing_a2a.py). Host discovers two deterministic specialists on ports 9001 and 9002 and uses an LLM to pick which specialist answers each question.
+- [ ] **Multi-agent orchestration (chaining)**: Host discovers `Time Agent` (port 9001) and a stateless `Date Diff Agent` (port 9002, no clock) and chains them — calling `Time Agent` first for today's date, then passing both dates to `Date Diff Agent`.
 
 ## Lesson Notes
 
