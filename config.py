@@ -10,9 +10,8 @@ import json
 import os
 import sys
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
-from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -36,13 +35,11 @@ class ProviderConfig:
 
     name: str
     model: str
-    base_url: Optional[str]
+    base_url: str | None
     api_key: str
 
 
-def load_provider(
-    name: Optional[str] = None, model: Optional[str] = None
-) -> ProviderConfig:
+def load_provider(name: str | None = None, model: str | None = None) -> ProviderConfig:
     """Resolve a provider and model from ``providers.json`` and the environment.
 
     :param name: Provider key. Defaults to the ``LLM_PROVIDER`` env var, then ``ollama``.
@@ -78,15 +75,15 @@ def load_provider(
     )
 
 
-@lru_cache(maxsize=None)
+@cache
 def _gemini_client(api_key: str):
     from google import genai
 
     return genai.Client(api_key=api_key)
 
 
-@lru_cache(maxsize=None)
-def _openai_client(api_key: str, base_url: Optional[str]):
+@cache
+def _openai_client(api_key: str, base_url: str | None):
     from openai import OpenAI
 
     return OpenAI(api_key=api_key, base_url=base_url)
@@ -95,8 +92,8 @@ def _openai_client(api_key: str, base_url: Optional[str]):
 def generate_text(
     config: ProviderConfig,
     user_prompt: str,
-    system_prompt: Optional[str] = None,
-    temperature: Optional[float] = None,
+    system_prompt: str | None = None,
+    temperature: float | None = None,
     max_tokens: int = DEFAULT_MAX_TOKENS,
 ) -> str:
     """Send one prompt to the configured model and return the reply text.
@@ -124,7 +121,7 @@ def generate_text(
 def _generate_gemini(
     config: ProviderConfig,
     user_prompt: str,
-    system_prompt: Optional[str],
+    system_prompt: str | None,
     max_tokens: int,
 ) -> str:
     from google.genai import types
@@ -143,7 +140,7 @@ def _generate_gemini(
 def _generate_openai_compatible(
     config: ProviderConfig,
     user_prompt: str,
-    system_prompt: Optional[str],
+    system_prompt: str | None,
     temperature: float,
     max_tokens: int,
 ) -> str:

@@ -7,13 +7,12 @@ Run the server in one terminal and the client in another:
     uv run python -B -m lessons.hello_a2a client "Asia/Kolkata"
 
 The server publishes an Agent Card at /.well-known/agent-card.json and answers
-JSON-RPC messages at /. The client discovers the card, lists its skills, and
-sends one message.
+REST requests, including POST /message:send. The client discovers the card,
+lists its skills, and sends one message.
 """
 
 import argparse
 import asyncio
-import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -24,7 +23,7 @@ from a2a.helpers.proto_helpers import get_stream_response_text, new_text_message
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
-from a2a.server.routes import create_agent_card_routes, create_jsonrpc_routes
+from a2a.server.routes import create_agent_card_routes, create_rest_routes
 from a2a.server.tasks import InMemoryTaskStore
 from a2a.types.a2a_pb2 import (
     AgentCapabilities,
@@ -82,8 +81,8 @@ def build_agent_card() -> AgentCard:
         version="1.0.0",
         supported_interfaces=[
             AgentInterface(
-                url=f"{BASE_URL}/",
-                protocol_binding=TransportProtocol.JSONRPC,
+                url=BASE_URL,
+                protocol_binding=TransportProtocol.HTTP_JSON,
                 protocol_version="1.0",
             )
         ],
@@ -111,7 +110,7 @@ def create_app() -> Starlette:
     )
     routes = [
         *create_agent_card_routes(agent_card),
-        *create_jsonrpc_routes(request_handler, rpc_url="/"),
+        *create_rest_routes(request_handler),
     ]
     return Starlette(routes=routes)
 
@@ -142,7 +141,11 @@ async def run_client(prompt: str) -> None:
 
         # 2. Build an A2A client from the discovered Agent Card
         client = ClientFactory(
-            ClientConfig(streaming=False, httpx_client=httpx_client)
+            ClientConfig(
+                streaming=False,
+                httpx_client=httpx_client,
+                supported_protocol_bindings=[TransportProtocol.HTTP_JSON],
+            )
         ).create(agent_card)
 
         # 3. Send one message and print the agent's reply
@@ -180,4 +183,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

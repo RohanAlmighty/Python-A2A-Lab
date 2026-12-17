@@ -52,7 +52,7 @@ cp .env.example .env
 ## Project Structure
 
 - `lessons/`: One file per A2A topic. Each file has a `server` mode and a `client` mode. Read and edit these while learning.
-  - `hello_a2a.py`: Minimal A2A server with a `get_current_time` skill, Agent Card discovery at `/.well-known/agent-card.json`, and a single JSON-RPC message exchange (no LLM).
+  - `hello_a2a.py`: Minimal A2A server with a `get_current_time` skill, Agent Card discovery at `/.well-known/agent-card.json`, and a single REST message exchange (`POST /message:send`, no LLM).
 - `config.py`: Provider loader (`load_provider`) and direct SDK text generation (`generate_text`) using `google-genai` for Gemini and `openai` for Ollama and Groq.
 - `providers.json`: Provider endpoints, default models, and model aliases.
 - `.env.example`: Template for the local `.env` file.
@@ -61,7 +61,7 @@ cp .env.example .env
 
 Each lesson builds on the one before it. Items are checked off after they are tested live.
 
-- [ ] **Hello A2A (no LLM)**: [`lessons/hello_a2a.py`](lessons/hello_a2a.py). Serve an `AgentCard` with a `get_current_time` skill, discover it via `/.well-known/agent-card.json`, and send one JSON-RPC message.
+- [ ] **Hello A2A (no LLM)**: [`lessons/hello_a2a.py`](lessons/hello_a2a.py). Serve an `AgentCard` with a `get_current_time` skill, discover it via `/.well-known/agent-card.json`, and send one REST message (`POST /message:send`).
 - [ ] **Streaming (SSE)**: Stream status and text updates live from server to client.
 - [ ] **Multi-turn and `input-required`**: Server asks a follow-up question and pauses; client replies on the same task to finish it.
 - [ ] **Multi-agent routing**: Host discovers two deterministic specialists on ports 9001 and 9002 and uses an LLM to pick which specialist answers each question.
@@ -71,9 +71,9 @@ Each lesson builds on the one before it. Items are checked off after they are te
 ### Hello A2A
 
 - An A2A server publishes its capabilities and skills at `/.well-known/agent-card.json` as an `AgentCard`.
-- `A2ACardResolver` fetches that card; `ClientFactory(...).create(agent_card)` builds a client configured for the server's declared `AgentInterface` (`JSONRPC`).
+- `A2ACardResolver` fetches that card; `ClientFactory(...).create(agent_card)` builds a client for the server's declared `AgentInterface` (`HTTP+JSON`, the REST binding). The client must also list that binding in `ClientConfig(supported_protocol_bindings=...)`, or it finds no compatible transport.
 - `AgentExecutor.execute(context, event_queue)` handles incoming messages and writes replies to `event_queue` (here using `new_text_message`).
-- `DefaultRequestHandler` wires the executor and `InMemoryTaskStore` to Starlette routes created by `create_agent_card_routes` and `create_jsonrpc_routes`.
+- `DefaultRequestHandler` wires the executor and `InMemoryTaskStore` to Starlette routes created by `create_agent_card_routes` and `create_rest_routes`. REST calls need the `A2A-Version: 1.0` header; without it the server rejects the request as version 0.3.
 
 ## License
 
