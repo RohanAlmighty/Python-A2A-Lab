@@ -6,6 +6,7 @@ Uses the vendor SDKs directly, with no LangChain:
 - ``openai`` for OpenAI-compatible endpoints: Ollama (Llama, Qwen, Phi) and Groq.
 """
 
+import argparse
 import json
 import os
 import sys
@@ -39,6 +40,26 @@ class ProviderConfig:
     api_key: str
 
 
+def _load_providers() -> dict[str, dict]:
+    """Read the provider catalog from ``providers.json``."""
+    return json.loads(PROVIDERS_PATH.read_text(encoding="utf-8"))
+
+
+def add_provider_args(parser: argparse.ArgumentParser) -> None:
+    """Register common ``--provider`` and ``--model`` CLI flags on ``parser``."""
+    providers = _load_providers()
+    parser.add_argument(
+        "--provider",
+        choices=tuple(providers),
+        default=os.getenv("LLM_PROVIDER", "ollama").casefold(),
+        help="Provider to use (default: LLM_PROVIDER or ollama).",
+    )
+    parser.add_argument(
+        "--model",
+        help="Model alias from providers.json or full model name (default: provider's default_model).",
+    )
+
+
 def load_provider(name: str | None = None, model: str | None = None) -> ProviderConfig:
     """Resolve a provider and model from ``providers.json`` and the environment.
 
@@ -47,7 +68,7 @@ def load_provider(name: str | None = None, model: str | None = None) -> Provider
     :return: Resolved provider configuration.
     :raises ValueError: If the provider is unknown or its API key env var is missing.
     """
-    providers = json.loads(PROVIDERS_PATH.read_text(encoding="utf-8"))
+    providers = _load_providers()
     provider_name = (name or os.getenv("LLM_PROVIDER", "ollama")).strip().casefold()
     if provider_name not in providers:
         raise ValueError(

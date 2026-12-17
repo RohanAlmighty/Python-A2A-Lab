@@ -55,6 +55,7 @@ cp .env.example .env
   - `hello_a2a.py`: Minimal A2A server with a `get_current_time` skill, Agent Card discovery at `/.well-known/agent-card.json`, and a single REST message exchange (`POST /message:send`, no LLM).
   - `streaming_a2a.py`: World Clock server with `streaming=True` that streams `TaskStatusUpdateEvent` and `TaskArtifactUpdateEvent` updates live over `POST /message:stream` (SSE, no LLM).
   - `multiturn_a2a.py`: Trip Packer server that asks for missing details with `TASK_STATE_INPUT_REQUIRED`, and a client that replies on the same `taskId` until the task completes (no LLM).
+  - `routing_a2a.py`: Time Agent (port 9001) and Days Agent (port 9002) in one `server` process, plus an LLM host in `client` mode that picks the specialist from their discovered Agent Cards. The only lesson that calls an LLM.
 - `config.py`: Provider loader (`load_provider`) and direct SDK text generation (`generate_text`) using `google-genai` for Gemini and `openai` for Ollama and Groq.
 - `providers.json`: Provider endpoints, default models, and model aliases.
 - `.env.example`: Template for the local `.env` file.
@@ -89,6 +90,13 @@ Each lesson builds on the one before it. Items are checked off after they are te
 - `TaskUpdater.requires_input(...)` sets `TASK_STATE_INPUT_REQUIRED` and sends the question. The executor returns, and the task stays open.
 - To continue, the client sends a new message with the same `taskId` and `contextId` (`new_text_message(..., task_id=..., context_id=...)`). `RequestContext.current_task` then gives the executor the stored task, including its history.
 - The task reaches `TASK_STATE_COMPLETED` only when the executor calls `complete(...)`. Until then, the client should keep replying.
+
+### Multi-agent routing
+
+- The host uses `A2ACardResolver` on each specialist's URL, then reads each card's `name` and `description` to describe the agents to the LLM. The routing prompt is built from discovered cards, not hard-coded text.
+- The LLM only chooses a label (`time` or `days`). It never answers the question itself. The host then sends the question to that specialist over REST, and the specialist's deterministic code produces the reply.
+- The host treats any reply other than exactly one known label as a failure, so a bad LLM answer can't silently go to the wrong agent.
+- `generate_text` from `config.py` is the only LLM call in the repo. It uses the provider selected by `LLM_PROVIDER` (default `ollama`).
 
 ## License
 
