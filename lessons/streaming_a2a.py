@@ -1,24 +1,15 @@
 """
 Lesson 2: Streaming (SSE, no LLM).
 
-Run the server in one terminal and the client in another:
-
-    uv run python -B -m lessons.streaming_a2a server
-    uv run python -B -m lessons.streaming_a2a client "UTC,Asia/Kolkata,America/New_York"
-
-The server advertises streaming=True in its Agent Card and streams
-TaskStatusUpdateEvent and TaskArtifactUpdateEvent messages over
-POST /message:stream (Server-Sent Events). The client prints each update live.
+- Streaming capability: ``AgentCapabilities(streaming=True)`` on the card switches the client to ``POST /message:stream``.
+- Server-Sent Events: each update arrives as a ``data:`` event while the task runs.
+- Task updates: ``TaskUpdater`` emits status updates and artifact chunks, then completes the task.
 """
 
 import argparse
 import asyncio
-from datetime import datetime
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-import uvicorn
-from a2a.client import A2ACardResolver, ClientConfig, ClientFactory
 from a2a.helpers.proto_helpers import (
     get_artifact_text,
     get_message_text,
@@ -28,26 +19,28 @@ from a2a.helpers.proto_helpers import (
 )
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
-from a2a.server.request_handlers import DefaultRequestHandler
-from a2a.server.routes import create_agent_card_routes, create_rest_routes
-from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
+from a2a.server.tasks import TaskUpdater
 from a2a.types.a2a_pb2 import (
-    AgentCapabilities,
     AgentCard,
-    AgentInterface,
     AgentSkill,
     Role,
     SendMessageRequest,
     TaskState,
 )
-from a2a.utils.constants import TransportProtocol
-from starlette.applications import Starlette
 
-HOST = "127.0.0.1"
-PORT = 9001
-BASE_URL = f"http://{HOST}:{PORT}"
-DEFAULT_TIMEZONES = "UTC,Asia/Kolkata,America/New_York"
-STEP_DELAY_SECONDS = 0.6
+from config import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    build_agent_card,
+    create_rest_client,
+    current_time_in_zone,
+    discover_agent,
+    serve_agent,
+)
+
+BASE_URL: str = f"http://{DEFAULT_HOST}:{DEFAULT_PORT}"
+DEFAULT_TIMEZONES: str = "UTC,Asia/Kolkata,America/New_York"
+STEP_DELAY_SECONDS: float = 0.6
 
 
 # ---------------------------------------------------------------------------
@@ -56,25 +49,39 @@ STEP_DELAY_SECONDS = 0.6
 
 
 def parse_timezones(raw: str) -> list[str]:
-    """Split a comma-separated list of IANA timezones, defaulting to DEFAULT_TIMEZONES."""
+    """Split a comma-separated list of IANA timezones.
+
+    :param raw: Raw user input string.
+    :return: Non-empty list of timezone names, falling back to ``DEFAULT_TIMEZONES``.
+    """
     zones = [z.strip() for z in raw.split(",") if z.strip()]
     return zones or DEFAULT_TIMEZONES.split(",")
 
 
 def format_time(timezone_name: str) -> str:
-    """Return a formatted current time string for one IANA timezone."""
-    try:
-        tz = ZoneInfo(timezone_name)
-    except ZoneInfoNotFoundError:
+    """Format the current date and time for a single IANA timezone.
+
+    :param timezone_name: IANA timezone name (e.g. ``Asia/Kolkata``).
+    :return: Formatted timestamp line, or an unknown-timezone notice.
+    """
+    now_text = current_time_in_zone(timezone_name)
+    if now_text is None:
         return f"{timezone_name}: unknown timezone"
-    now = datetime.now(tz)
-    return f"{timezone_name}: {now.strftime('%Y-%m-%d %H:%M:%S %Z')}"
+    return f"{timezone_name}: {now_text}"
 
 
 class WorldClockAgentExecutor(AgentExecutor):
-    """Streams current times across multiple timezones using TaskUpdater."""
+    """Streams current times across multiple timezones using ``TaskUpdater``."""
 
-    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+    async def execute(
+        self, context: RequestContext, event_queue: EventQueue
+    ) -> None:
+        """Stream status and artifact updates for each requested timezone.
+
+        :param context: Incoming A2A request context.
+        :param event_queue: Queue receiving task, status, and artifact events.
+        :return: None.
+        """
         zones = parse_timezones(context.get_user_input())
         task = context.current_task
         if task is None:
@@ -114,26 +121,29 @@ class WorldClockAgentExecutor(AgentExecutor):
             )
         )
 
-    async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
+    async def cancel(
+        self, context: RequestContext, event_queue: EventQueue
+    ) -> None:
+        """Reject task cancellation requests for this demo.
+
+        :param context: Cancellation request context.
+        :param event_queue: Event queue for the canceled task.
+        :return: None.
+        :raises NotImplementedError: Always raised because cancel is unsupported.
+        """
         raise NotImplementedError("Cancel is not supported in this demo.")
 
 
-def build_agent_card() -> AgentCard:
-    """Describe this agent's identity, streaming capability, and skills."""
-    return AgentCard(
+def world_clock_card() -> AgentCard:
+    """Build the Agent Card for the streaming World Clock Agent.
+
+    :return: ``AgentCard`` with ``streaming=True`` and ``stream_world_clock`` skill.
+    """
+    return build_agent_card(
         name="World Clock Agent",
         description="Streams the current date and time across multiple IANA timezones.",
-        version="1.0.0",
-        supported_interfaces=[
-            AgentInterface(
-                url=BASE_URL,
-                protocol_binding=TransportProtocol.HTTP_JSON,
-                protocol_version="1.0",
-            )
-        ],
-        capabilities=AgentCapabilities(streaming=True),
-        default_input_modes=["text/plain"],
-        default_output_modes=["text/plain"],
+        url=BASE_URL,
+        streaming=True,
         skills=[
             AgentSkill(
                 id="stream_world_clock",
@@ -146,24 +156,12 @@ def build_agent_card() -> AgentCard:
     )
 
 
-def create_app() -> Starlette:
-    agent_card = build_agent_card()
-    request_handler = DefaultRequestHandler(
-        agent_executor=WorldClockAgentExecutor(),
-        task_store=InMemoryTaskStore(),
-        agent_card=agent_card,
-    )
-    routes = [
-        *create_agent_card_routes(agent_card),
-        *create_rest_routes(request_handler),
-    ]
-    return Starlette(routes=routes)
-
-
 def run_server() -> None:
-    print(f"Starting World Clock Agent on {BASE_URL}")
-    print(f"Agent Card: {BASE_URL}/.well-known/agent-card.json")
-    uvicorn.run(create_app(), host=HOST, port=PORT)
+    """Start the World Clock Agent server on port 9001.
+
+    :return: None.
+    """
+    serve_agent(world_clock_card(), WorldClockAgentExecutor())
 
 
 # ---------------------------------------------------------------------------
@@ -172,25 +170,19 @@ def run_server() -> None:
 
 
 async def run_client(prompt: str) -> None:
+    """Discover the World Clock Agent and print SSE updates live as they arrive.
+
+    :param prompt: Comma-separated list of IANA timezones.
+    :return: None.
+    """
     async with httpx.AsyncClient() as httpx_client:
-        # 1. Discover the agent via /.well-known/agent-card.json
-        resolver = A2ACardResolver(httpx_client=httpx_client, base_url=BASE_URL)
-        agent_card = await resolver.get_agent_card()
+        agent_card = await discover_agent(httpx_client, BASE_URL)
 
         print(f"Discovered agent: {agent_card.name} (v{agent_card.version})")
         print(f"Streaming supported: {agent_card.capabilities.streaming}")
         print()
 
-        # 2. Build a streaming REST client from the discovered Agent Card
-        client = ClientFactory(
-            ClientConfig(
-                streaming=True,
-                httpx_client=httpx_client,
-                supported_protocol_bindings=[TransportProtocol.HTTP_JSON],
-            )
-        ).create(agent_card)
-
-        # 3. Send one message over POST /message:stream and print SSE events live
+        client = create_rest_client(httpx_client, agent_card, streaming=True)
         request = SendMessageRequest(
             message=new_text_message(prompt, role=Role.ROLE_USER)
         )
@@ -215,6 +207,10 @@ async def run_client(prompt: str) -> None:
 
 
 def main() -> None:
+    """Parse CLI arguments and run either the server or the streaming client.
+
+    :return: None.
+    """
     parser = argparse.ArgumentParser(description="Lesson 2: Streaming (SSE).")
     subparsers = parser.add_subparsers(dest="mode", required=True)
     subparsers.add_parser("server", help="Run the World Clock Agent on port 9001.")

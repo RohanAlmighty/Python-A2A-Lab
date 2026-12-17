@@ -1,27 +1,16 @@
 """
 Lesson 3: Multi-turn and input-required (no LLM).
 
-Run the server in one terminal and the client in another:
-
-    uv run python -B -m lessons.multiturn_a2a server
-    uv run python -B -m lessons.multiturn_a2a client
-
-    # One-shot: pass all details up front, so the agent never pauses
-    uv run python -B -m lessons.multiturn_a2a client "Pack for 5 days in the mountains"
-
-The Trip Packer agent asks for missing details. When it needs more input, it
-sets the task to TASK_STATE_INPUT_REQUIRED. The client then sends the answer
-with the same taskId and contextId, so the server continues the same task.
+- Pausing: the agent sets ``TASK_STATE_INPUT_REQUIRED`` and asks for a missing date.
+- Continuing: the client replies with the same ``taskId`` and ``contextId``.
+- Completing: once it has two dates, the agent returns the day count and completes the task.
 """
 
 import argparse
 import asyncio
-import re
 from collections.abc import Sequence
 
 import httpx
-import uvicorn
-from a2a.client import A2ACardResolver, ClientConfig, ClientFactory
 from a2a.helpers.proto_helpers import (
     get_message_text,
     new_task_from_user_message,
@@ -30,34 +19,29 @@ from a2a.helpers.proto_helpers import (
 )
 from a2a.server.agent_execution import AgentExecutor, RequestContext
 from a2a.server.events import EventQueue
-from a2a.server.request_handlers import DefaultRequestHandler
-from a2a.server.routes import create_agent_card_routes, create_rest_routes
-from a2a.server.tasks import InMemoryTaskStore, TaskUpdater
+from a2a.server.tasks import TaskUpdater
 from a2a.types.a2a_pb2 import (
-    AgentCapabilities,
     AgentCard,
-    AgentInterface,
     AgentSkill,
     Role,
     SendMessageRequest,
     Task,
     TaskState,
 )
-from a2a.utils.constants import TransportProtocol
-from starlette.applications import Starlette
 
-HOST = "127.0.0.1"
-PORT = 9001
-BASE_URL = f"http://{HOST}:{PORT}"
-DEFAULT_PROMPT = "Help me pack for a trip"
+from config import (
+    DATE_PATTERN,
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    build_agent_card,
+    create_rest_client,
+    days_between,
+    discover_agent,
+    serve_agent,
+)
 
-BASE_ITEMS = ["Passport or ID", "Phone charger", "Toiletries", "Medications"]
-DESTINATION_ITEMS = {
-    "beach": ["Swimsuit", "Sunscreen", "Sandals"],
-    "mountain": ["Hiking boots", "Warm layers", "Rain jacket"],
-    "city": ["Comfortable walking shoes", "Compact umbrella", "Smart outfit"],
-    "snow": ["Thermal layers", "Gloves", "Waterproof boots"],
-}
+BASE_URL: str = f"http://{DEFAULT_HOST}:{DEFAULT_PORT}"
+DEFAULT_PROMPT: str = "How many days are between two dates?"
 
 
 # ---------------------------------------------------------------------------
@@ -65,34 +49,16 @@ DESTINATION_ITEMS = {
 # ---------------------------------------------------------------------------
 
 
-def find_destination(text: str) -> str | None:
-    """Return the first known destination keyword found in the text."""
-    lowered = text.lower()
-    for keyword in DESTINATION_ITEMS:
-        if keyword in lowered:
-            return keyword
-    return None
-
-
-def find_days(text: str) -> int | None:
-    """Return the first number of days found in the text."""
-    match = re.search(r"\b(\d{1,3})\b", text)
-    return int(match.group(1)) if match else None
-
-
-def build_packing_list(destination: str, days: int) -> list[str]:
-    """Build a deterministic packing list from the destination and trip length."""
-    items = [f"{days} sets of underwear and socks", *BASE_ITEMS]
-    items += DESTINATION_ITEMS[destination]
-    if days > 7:
-        items.append("Laundry detergent or laundry bag")
-    return items
-
-
-class TripPackerAgentExecutor(AgentExecutor):
-    """Asks for missing details across turns, then returns a packing list."""
+class DateDiffAgentExecutor(AgentExecutor):
+    """Asks for a start date and an end date across turns, then counts the days."""
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        """Collect dates from the whole task, then pause for input or complete.
+
+        :param context: Incoming A2A request context (with ``current_task`` on follow-ups).
+        :param event_queue: Queue receiving task status and artifact updates.
+        :return: None.
+        """
         task = context.current_task
         if task is None:
             task = new_task_from_user_message(context.message)
@@ -100,105 +66,78 @@ class TripPackerAgentExecutor(AgentExecutor):
 
         updater = TaskUpdater(event_queue, task.id, task.context_id)
 
-        # Collect every user message on this task, including the current one.
-        # The answers may arrive in separate turns, so search the whole conversation.
+        # Dates can arrive in separate turns, so search the whole conversation.
         user_texts = [
             get_message_text(m) for m in task.history if m.role == Role.ROLE_USER
         ]
         user_texts.append(context.get_user_input())
         conversation = " ".join(user_texts)
 
-        destination = find_destination(conversation)
-        if destination is None:
+        found = DATE_PATTERN.findall(conversation)
+        if len(found) >= 2:
+            await updater.add_artifact(
+                parts=[new_text_part(days_between(conversation))],
+                artifact_id="day-count",
+                name="Day Count",
+            )
+            await updater.complete(updater.new_agent_message([new_text_part("Done.")]))
+        elif len(found) == 1:
             await updater.requires_input(
                 updater.new_agent_message(
-                    [
-                        new_text_part(
-                            "Where are you going? (beach, mountain, city, or snow)"
-                        )
-                    ]
+                    [new_text_part("What is the other date (YYYY-MM-DD)?")]
                 )
             )
-            return
-
-        days = find_days(conversation)
-        if days is None:
+        else:
             await updater.requires_input(
                 updater.new_agent_message(
-                    [new_text_part("How many days will you be away?")]
+                    [new_text_part("What is the start date (YYYY-MM-DD)?")]
                 )
             )
-            return
-
-        items = build_packing_list(destination, days)
-        await updater.add_artifact(
-            parts=[new_text_part(item) for item in items],
-            artifact_id="packing-list",
-            name="Packing List",
-        )
-        await updater.complete(
-            updater.new_agent_message(
-                [
-                    new_text_part(
-                        f"Packing list ready for {days} day(s) in {destination} weather."
-                    )
-                ]
-            )
-        )
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
+        """Reject task cancellation requests for this demo.
+
+        :param context: Cancellation request context.
+        :param event_queue: Event queue for the canceled task.
+        :return: None.
+        :raises NotImplementedError: Always raised because cancel is unsupported.
+        """
         raise NotImplementedError("Cancel is not supported in this demo.")
 
 
-def build_agent_card() -> AgentCard:
-    """Describe this agent's identity, transport, and skills."""
-    return AgentCard(
-        name="Trip Packer Agent",
-        description="Asks for trip details when missing, then returns a packing list.",
-        version="1.0.0",
-        supported_interfaces=[
-            AgentInterface(
-                url=BASE_URL,
-                protocol_binding=TransportProtocol.HTTP_JSON,
-                protocol_version="1.0",
-            )
-        ],
-        capabilities=AgentCapabilities(streaming=False),
-        default_input_modes=["text/plain"],
-        default_output_modes=["text/plain"],
+def date_diff_card() -> AgentCard:
+    """Build the Agent Card for the Date Diff Agent.
+
+    :return: ``AgentCard`` describing the ``days_between`` skill.
+    """
+    return build_agent_card(
+        name="Date Diff Agent",
+        description=(
+            "Computes the number of days between two YYYY-MM-DD dates. "
+            "Has no clock and asks for both dates when they are missing."
+        ),
+        url=BASE_URL,
         skills=[
             AgentSkill(
-                id="pack_for_trip",
-                name="Pack for Trip",
-                description="Asks for destination and trip length, then returns a packing list.",
-                tags=["travel", "packing", "multi-turn"],
+                id="days_between",
+                name="Days Between Dates",
+                description="Given two YYYY-MM-DD dates, returns the number of days between them.",
+                tags=["dates", "multi-turn"],
                 examples=[
-                    "Help me pack for a trip",
-                    "Pack for 5 days in the mountains",
+                    "from 2026-12-17 to 2026-12-25",
+                    "How many days are between two dates?",
                 ],
             )
         ],
     )
 
 
-def create_app() -> Starlette:
-    agent_card = build_agent_card()
-    request_handler = DefaultRequestHandler(
-        agent_executor=TripPackerAgentExecutor(),
-        task_store=InMemoryTaskStore(),
-        agent_card=agent_card,
-    )
-    routes = [
-        *create_agent_card_routes(agent_card),
-        *create_rest_routes(request_handler),
-    ]
-    return Starlette(routes=routes)
-
-
 def run_server() -> None:
-    print(f"Starting Trip Packer Agent on {BASE_URL}")
-    print(f"Agent Card: {BASE_URL}/.well-known/agent-card.json")
-    uvicorn.run(create_app(), host=HOST, port=PORT)
+    """Start the Date Diff Agent server on port 9001.
+
+    :return: None.
+    """
+    serve_agent(date_diff_card(), DateDiffAgentExecutor())
 
 
 # ---------------------------------------------------------------------------
@@ -207,7 +146,11 @@ def run_server() -> None:
 
 
 def print_task(task: Task) -> None:
-    """Print the task state, the agent's message, and any artifact parts."""
+    """Print the task state, the agent's status message, and any artifact parts.
+
+    :param task: ``Task`` object returned by the server.
+    :return: None.
+    """
     state = TaskState.Name(task.status.state)
     status_text = get_message_text(task.status.message)
     if status_text:
@@ -221,24 +164,18 @@ def print_task(task: Task) -> None:
 
 
 async def run_client(prompt: str) -> None:
+    """Send an opening message and reply on the same task until completion.
+
+    :param prompt: Initial user message (falls back to ``DEFAULT_PROMPT`` if blank).
+    :return: None.
+    """
     async with httpx.AsyncClient() as httpx_client:
-        # 1. Discover the agent via /.well-known/agent-card.json
-        resolver = A2ACardResolver(httpx_client=httpx_client, base_url=BASE_URL)
-        agent_card = await resolver.get_agent_card()
+        agent_card = await discover_agent(httpx_client, BASE_URL)
         print(f"Discovered agent: {agent_card.name} (v{agent_card.version})")
         print()
 
-        # 2. Build a non-streaming REST client
-        client = ClientFactory(
-            ClientConfig(
-                streaming=False,
-                httpx_client=httpx_client,
-                supported_protocol_bindings=[TransportProtocol.HTTP_JSON],
-            )
-        ).create(agent_card)
+        client = create_rest_client(httpx_client, agent_card, streaming=False)
 
-        # 3. Send the first message, then keep replying on the same task
-        #    until the task reaches a state other than INPUT_REQUIRED.
         task_id = ""
         context_id = ""
         user_text = prompt.strip() or DEFAULT_PROMPT
@@ -250,7 +187,7 @@ async def run_client(prompt: str) -> None:
                 task_id=task_id or None,
                 context_id=context_id or None,
             )
-            task = None
+            task: Task | None = None
             async for event in client.send_message(SendMessageRequest(message=message)):
                 if event.HasField("task"):
                     task = event.task
@@ -283,19 +220,24 @@ async def run_client(prompt: str) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    """Parse CLI arguments and run either the server or the interactive client.
+
+    :param argv: Optional argument list for programmatic invocation.
+    :return: None.
+    """
     parser = argparse.ArgumentParser(
         description="Lesson 3: Multi-turn and input-required."
     )
     subparsers = parser.add_subparsers(dest="mode", required=True)
-    subparsers.add_parser("server", help="Run the Trip Packer Agent on port 9001.")
+    subparsers.add_parser("server", help="Run the Date Diff Agent on port 9001.")
     client_parser = subparsers.add_parser(
-        "client", help="Ask the Trip Packer Agent for a packing list."
+        "client", help="Count days with the Date Diff Agent, answering its questions."
     )
     client_parser.add_argument(
         "prompt",
         nargs="?",
         default=DEFAULT_PROMPT,
-        help="Opening message. Missing details are asked for in the terminal.",
+        help="Opening message. Missing dates are asked for in the terminal.",
     )
     args = parser.parse_args(argv)
 

@@ -14,7 +14,7 @@ Each A2A topic is one file in `lessons/`. It runs in one of two modes, `server` 
 
 - Python 3.10+
 - [`uv`](https://docs.astral.sh/uv/)
-- One of the configured providers (only needed for Lesson 4, multi-agent routing):
+- One of the configured providers (only needed for Lessons 4 and 5, routing and orchestration):
   - **Ollama** running locally at `http://localhost:11434/v1`, with `qwen3:4b` (`qwen4b`, default), `qwen3:8b` (`qwen8b`), and `phi4-mini` (`phi4mini`)
   - **Groq** with a `GROQ_API_KEY` environment variable (`openai/gpt-oss-20b` default)
   - **Gemini** with a `GEMINI_API_KEY` environment variable (`gemini-3.5-flash-lite` default)
@@ -27,15 +27,26 @@ Install dependencies:
 uv sync
 ```
 
-Each lesson runs a server in Terminal 1 and a client in Terminal 2. For Lesson 1 (`hello_a2a`, no LLM required):
+Each lesson runs a server in Terminal 1 and a client in Terminal 2. Stop the server from one lesson before starting another, because lessons share ports (9001 and 9002).
+
+Run any lesson by name with `--lesson`:
 
 ```bash
 # Terminal 1 (server)
-uv run python -B -m lessons.hello_a2a server
+uv run python -B main.py --lesson hello_a2a server
 
 # Terminal 2 (client)
-uv run python -B -m lessons.hello_a2a client "Asia/Kolkata"
+uv run python -B main.py --lesson hello_a2a client "Asia/Kolkata"
 ```
+
+Without `--lesson`, `main.py` runs the latest lesson (`orchestration_a2a`):
+
+```bash
+uv run python -B main.py server
+uv run python -B main.py client --provider gemini "How many days until 2026-12-25?"
+```
+
+Each lesson's run commands are listed in [Learning Progress](#learning-progress).
 
 ## Configuration
 
@@ -46,17 +57,31 @@ cp .env.example .env
 ```
 
 - `LLM_PROVIDER`: Default provider (`ollama`, `groq`, or `gemini`). Defaults to `ollama`.
-- `GROQ_API_KEY`: Required only when using `groq`.
-- `GEMINI_API_KEY`: Required only when using `gemini`.
+- `GROQ_API_KEY`: Required only when using `--provider groq` or `LLM_PROVIDER=groq`.
+- `GEMINI_API_KEY`: Required only when using `--provider gemini` or `LLM_PROVIDER=gemini`.
+
+### CLI Options
+
+| Flag | Description |
+| --- | --- |
+| `--lesson` | Lesson to run via `main.py` (defaults to the latest lesson, `orchestration_a2a`). |
+| `mode` | Subcommand for every lesson: `server` or `client`. |
+| `prompt` / `question` | Optional positional text for `client` mode (each lesson has a default). |
+| `--provider` | Provider key from `providers.json` (`ollama`, `groq`, or `gemini`). Lessons 4 and 5 only. |
+| `--model` | Model alias from `providers.json` (e.g. `qwen4b`, `qwen8b`, `flash`) or full model name. Lessons 4 and 5 only. |
+| `--temperature` | Sampling temperature (`0` is most deterministic). Ignored for Gemini (a notice is printed to `stderr`). Lessons 4 and 5 only. |
+| `--max-tokens` | Maximum number of tokens in the reply (default `2048`). Lessons 4 and 5 only. |
 
 ## Project Structure
 
+- `main.py`: Entry point that runs the latest lesson by default, or any lesson via `--lesson <name>`.
 - `lessons/`: One file per A2A topic. Each file has a `server` mode and a `client` mode. Read and edit these while learning.
   - `hello_a2a.py`: Minimal A2A server with a `get_current_time` skill, Agent Card discovery at `/.well-known/agent-card.json`, and a single REST message exchange (`POST /message:send`, no LLM).
   - `streaming_a2a.py`: World Clock server with `streaming=True` that streams `TaskStatusUpdateEvent` and `TaskArtifactUpdateEvent` updates live over `POST /message:stream` (SSE, no LLM).
-  - `multiturn_a2a.py`: Trip Packer server that asks for missing details with `TASK_STATE_INPUT_REQUIRED`, and a client that replies on the same `taskId` until the task completes (no LLM).
-  - `routing_a2a.py`: Time Agent (port 9001) and Days Agent (port 9002) in one `server` process, plus an LLM host in `client` mode that picks the specialist from their discovered Agent Cards. The only lesson that calls an LLM.
-- `config.py`: Provider loader (`load_provider`) and direct SDK text generation (`generate_text`) using `google-genai` for Gemini and `openai` for Ollama and Groq.
+  - `multiturn_a2a.py`: Date Diff server that asks for a missing start or end date with `TASK_STATE_INPUT_REQUIRED`, and a client that replies on the same `taskId` until the task completes (no LLM).
+  - `routing_a2a.py`: Time Agent (port 9001) and Date Diff Agent (port 9002) in one `server` process, plus an LLM host in `client` mode that picks one specialist from their discovered Agent Cards.
+  - `orchestration_a2a.py`: Time Agent (port 9001) and Date Diff Agent (port 9002, no clock) in one `server` process, plus an LLM orchestrator host that chains specialist calls across steps.
+- `config.py`: Shared demo tools (`get_current_time` for the Time Agent and `days_between` for the Date Diff Agent, used by every lesson), shared A2A server/client helpers (`build_agent_card`, `create_a2a_app`, `serve_agent`, `serve_agents`, `FunctionAgentExecutor`, `discover_agent`, `create_rest_client`, `send_text_message`), CLI flags (`add_provider_args`), provider loader (`load_provider`), and direct SDK text generation (`generate_text`) using `google-genai` for Gemini and `openai` for Ollama and Groq.
 - `providers.json`: Provider endpoints, default models, and model aliases.
 - `.env.example`: Template for the local `.env` file.
 
@@ -64,11 +89,11 @@ cp .env.example .env
 
 Each lesson builds on the one before it. Items are checked off after they are tested live.
 
-- [x] **Hello A2A (no LLM)**: [`lessons/hello_a2a.py`](lessons/hello_a2a.py). Serve an `AgentCard` with a `get_current_time` skill, discover it via `/.well-known/agent-card.json`, and send one REST message (`POST /message:send`).
-- [x] **Streaming (SSE)**: [`lessons/streaming_a2a.py`](lessons/streaming_a2a.py). Stream `TaskStatusUpdateEvent` and `TaskArtifactUpdateEvent` updates live from server to client over `POST /message:stream`.
-- [x] **Multi-turn and `input-required`**: Server asks a follow-up question and pauses; client replies on the same task to finish it.
-- [x] **Multi-agent routing**: [`lessons/routing_a2a.py`](lessons/routing_a2a.py). Host discovers two deterministic specialists on ports 9001 and 9002 and uses an LLM to pick which specialist answers each question.
-- [ ] **Multi-agent orchestration (chaining)**: Host discovers `Time Agent` (port 9001) and a stateless `Date Diff Agent` (port 9002, no clock) and chains them — calling `Time Agent` first for today's date, then passing both dates to `Date Diff Agent`.
+- [x] **Hello A2A (no LLM)**: [`lessons/hello_a2a.py`](lessons/hello_a2a.py). Serve an `AgentCard` with a `get_current_time` skill, discover it via `/.well-known/agent-card.json`, and send one REST message (`POST /message:send`). Run: `--lesson hello_a2a` with `server`, then `client "Asia/Kolkata"`.
+- [x] **Streaming (SSE)**: [`lessons/streaming_a2a.py`](lessons/streaming_a2a.py). Stream `TaskStatusUpdateEvent` and `TaskArtifactUpdateEvent` updates live from server to client over `POST /message:stream`. Run: `--lesson streaming_a2a` with `server`, then `client "UTC,Asia/Kolkata,America/New_York"`.
+- [ ] **Multi-turn and `input-required`**: [`lessons/multiturn_a2a.py`](lessons/multiturn_a2a.py). Server asks for a missing start or end date and pauses; client replies on the same task to finish it. Run: `--lesson multiturn_a2a` with `server`, then `client` (answers the agent's questions) or `client "from 2026-12-17 to 2026-12-25"` (one-shot).
+- [ ] **Multi-agent routing**: [`lessons/routing_a2a.py`](lessons/routing_a2a.py). Host discovers a Time Agent (port 9001) and a Date Diff Agent (port 9002) and uses an LLM to pick which specialist answers each question. Run: `--lesson routing_a2a` with `server` (ports 9001 and 9002), then `client --provider gemini "from 2026-12-17 to 2026-12-25"`.
+- [ ] **Multi-agent orchestration (chaining)**: [`lessons/orchestration_a2a.py`](lessons/orchestration_a2a.py). Host discovers a `Time Agent` (port 9001) and a `Date Diff Agent` (port 9002, no clock) and chains them: it calls `Time Agent` for today's date, then passes both dates to `Date Diff Agent`. Run: `server` and `client --provider gemini "How many days until 2026-12-25?"` (default lesson, no `--lesson` needed).
 
 ## Lesson Notes
 
@@ -95,9 +120,15 @@ Each lesson builds on the one before it. Items are checked off after they are te
 ### Multi-agent routing
 
 - The host uses `A2ACardResolver` on each specialist's URL, then reads each card's `name` and `description` to describe the agents to the LLM. The routing prompt is built from discovered cards, not hard-coded text.
-- The LLM only chooses a label (`time` or `days`). It never answers the question itself. The host then sends the question to that specialist over REST, and the specialist's deterministic code produces the reply.
+- The LLM only chooses a label (`time` or `date_diff`). It never answers the question itself. The host then sends the question to that specialist over REST, and the specialist's deterministic code produces the reply.
 - The host treats any reply other than exactly one known label as a failure, so a bad LLM answer can't silently go to the wrong agent.
-- `generate_text` from `config.py` is the only LLM call in the repo. It uses the provider selected by `LLM_PROVIDER` (default `ollama`).
+- `generate_text` from `config.py` calls the provider selected by `--provider` or `LLM_PROVIDER` (default `ollama`).
+
+### Multi-agent orchestration (chaining)
+
+- Unlike single-agent routing (Lesson 4), the `Date Diff Agent` has no clock (`datetime.now()` is never called) and requires two `YYYY-MM-DD` dates.
+- The host runs a bounded orchestration loop (`MAX_STEPS = 4`): on each step, the LLM sees the discovered Agent Cards, the user question, and prior specialist replies, and outputs a JSON action (`call` a specialist or `final` answer).
+- For *"How many days until 2026-12-25?"*, the host chains `time` → `date_diff` → `final` over A2A REST.
 
 ## License
 
