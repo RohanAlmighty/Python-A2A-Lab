@@ -1,0 +1,80 @@
+<div align="center">
+
+# Python-A2A-Lab
+
+[![A2A](https://img.shields.io/badge/A2A%20PROTOCOL-2874d7?style=for-the-badge)](https://a2a-protocol.org/) [![Python](https://img.shields.io/badge/Python-FFD43B?style=for-the-badge&logo=python&logoColor=blue)](https://www.python.org/)
+
+A hands-on repository for learning the Agent-to-Agent (A2A) protocol from scratch with `a2a-sdk`.
+
+</div>
+
+Each A2A topic is one file in `lessons/`. It runs in one of two modes, `server` or `client`, and each lesson is run in two terminals. Shared LLM setup lives in `config.py` and `providers.json` using the vendor SDKs directly (`google-genai` for Gemini, `openai` for Ollama and Groq), with no LangChain or LangGraph.
+
+## Prerequisites
+
+- Python 3.10+
+- [`uv`](https://docs.astral.sh/uv/)
+- One of the configured providers (only needed for Lesson 4, multi-agent routing):
+  - **Ollama** running locally at `http://localhost:11434/v1`, with `qwen3:4b` (`qwen4b`, default), `qwen3:8b` (`qwen8b`), and `phi4-mini` (`phi4mini`)
+  - **Groq** with a `GROQ_API_KEY` environment variable (`openai/gpt-oss-20b` default)
+  - **Gemini** with a `GEMINI_API_KEY` environment variable (`gemini-3.5-flash-lite` default)
+
+## Getting Started
+
+Install dependencies:
+
+```bash
+uv sync
+```
+
+Each lesson runs a server in Terminal 1 and a client in Terminal 2. For Lesson 1 (`hello_a2a`, no LLM required):
+
+```bash
+# Terminal 1 (server)
+uv run python -B -m lessons.hello_a2a server
+
+# Terminal 2 (client)
+uv run python -B -m lessons.hello_a2a client "Asia/Kolkata"
+```
+
+## Configuration
+
+Put your settings in a `.env` file at the project root. `config.py` loads it automatically with `python-dotenv`, so it works from any terminal. Values already set in the shell take priority over `.env`.
+
+```bash
+cp .env.example .env
+```
+
+- `LLM_PROVIDER`: Default provider (`ollama`, `groq`, or `gemini`). Defaults to `ollama`.
+- `GROQ_API_KEY`: Required only when using `groq`.
+- `GEMINI_API_KEY`: Required only when using `gemini`.
+
+## Project Structure
+
+- `lessons/`: One file per A2A topic. Each file has a `server` mode and a `client` mode. Read and edit these while learning.
+  - `hello_a2a.py`: Minimal A2A server with a `get_current_time` skill, Agent Card discovery at `/.well-known/agent-card.json`, and a single JSON-RPC message exchange (no LLM).
+- `config.py`: Provider loader (`load_provider`) and direct SDK text generation (`generate_text`) using `google-genai` for Gemini and `openai` for Ollama and Groq.
+- `providers.json`: Provider endpoints, default models, and model aliases.
+- `.env.example`: Template for the local `.env` file.
+
+## Learning Progress
+
+Each lesson builds on the one before it. Items are checked off after they are tested live.
+
+- [ ] **Hello A2A (no LLM)**: [`lessons/hello_a2a.py`](lessons/hello_a2a.py). Serve an `AgentCard` with a `get_current_time` skill, discover it via `/.well-known/agent-card.json`, and send one JSON-RPC message.
+- [ ] **Streaming (SSE)**: Stream status and text updates live from server to client.
+- [ ] **Multi-turn and `input-required`**: Server asks a follow-up question and pauses; client replies on the same task to finish it.
+- [ ] **Multi-agent routing**: Host discovers two deterministic specialists on ports 9001 and 9002 and uses an LLM to pick which specialist answers each question.
+
+## Lesson Notes
+
+### Hello A2A
+
+- An A2A server publishes its capabilities and skills at `/.well-known/agent-card.json` as an `AgentCard`.
+- `A2ACardResolver` fetches that card; `ClientFactory(...).create(agent_card)` builds a client configured for the server's declared `AgentInterface` (`JSONRPC`).
+- `AgentExecutor.execute(context, event_queue)` handles incoming messages and writes replies to `event_queue` (here using `new_text_message`).
+- `DefaultRequestHandler` wires the executor and `InMemoryTaskStore` to Starlette routes created by `create_agent_card_routes` and `create_jsonrpc_routes`.
+
+## License
+
+This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
