@@ -8,6 +8,9 @@ Lesson 1: Hello A2A (no LLM).
 
 import argparse
 import asyncio
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from a2a.helpers.proto_helpers import new_text_message
@@ -20,12 +23,48 @@ from config import (
     DEFAULT_PORT,
     build_agent_card,
     discover_agent,
-    get_current_time,
     send_text_message,
     serve_agent,
 )
 
 BASE_URL: str = f"http://{DEFAULT_HOST}:{DEFAULT_PORT}"
+
+TIMEZONE_PATTERN: re.Pattern[str] = re.compile(r"\b([A-Za-z]+/[A-Za-z_]+)\b")
+UTC_PATTERN: re.Pattern[str] = re.compile(r"\bUTC\b", re.IGNORECASE)
+
+# ---------------------------------------------------------------------------
+# Shared time tool (deterministic, no LLM). Later lessons import this from here.
+# ---------------------------------------------------------------------------
+
+
+def current_time_in_zone(timezone_name: str) -> str | None:
+    """Return the current date and time in an IANA timezone.
+
+    :param timezone_name: IANA timezone name such as ``Asia/Kolkata`` or ``UTC``.
+    :return: Timestamp formatted as ``YYYY-MM-DD HH:MM:SS TZ``, or ``None`` if the timezone is unknown.
+    """
+    try:
+        zone = ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError:
+        return None
+    return datetime.now(zone).strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
+def get_current_time(text: str) -> str:
+    """Answer with the current time in the IANA timezone named in ``text``, or UTC.
+
+    The Time Agent uses this. It has a clock, so it can answer "now" questions.
+
+    :param text: Message text that may contain an IANA timezone such as ``Asia/Kolkata``.
+    :return: Reply sentence with the current time, or a hint if the timezone is unknown.
+    """
+    match = TIMEZONE_PATTERN.search(text)
+    tz_name = match.group(1) if match else "UTC"
+    now_text = current_time_in_zone(tz_name)
+    if now_text is None:
+        return f"Unknown timezone '{tz_name}'. Use an IANA name like 'Asia/Kolkata'."
+    note = "" if match or UTC_PATTERN.search(text) else " (no timezone given, so UTC)"
+    return f"Current time in {tz_name}{note}: {now_text}"
 
 
 # ---------------------------------------------------------------------------

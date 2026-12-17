@@ -8,7 +8,9 @@ Lesson 3: Multi-turn and input-required (no LLM).
 
 import argparse
 import asyncio
+import re
 from collections.abc import Sequence
+from datetime import date
 
 import httpx
 from a2a.helpers.proto_helpers import (
@@ -30,18 +32,49 @@ from a2a.types.a2a_pb2 import (
 )
 
 from config import (
-    DATE_PATTERN,
     DEFAULT_HOST,
     DEFAULT_PORT,
     build_agent_card,
     create_rest_client,
-    days_between,
     discover_agent,
     serve_agent,
 )
 
 BASE_URL: str = f"http://{DEFAULT_HOST}:{DEFAULT_PORT}"
 DEFAULT_PROMPT: str = "How many days are between two dates?"
+DATE_PATTERN: re.Pattern[str] = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
+
+
+# ---------------------------------------------------------------------------
+# Shared date-diff tool (deterministic, no LLM). Later lessons import this from here.
+# ---------------------------------------------------------------------------
+
+
+def days_between(text: str) -> str:
+    """Count the days between the first two ``YYYY-MM-DD`` dates in ``text``.
+
+    The Date Diff Agent uses this. It has no clock, so it never guesses today's date.
+
+    :param text: Message text containing two ISO dates, start first.
+    :return: Reply sentence with the day difference, or a request for the missing dates.
+    """
+    raw_dates = DATE_PATTERN.findall(text)
+    if len(raw_dates) < 2:
+        return (
+            "I do not know today's date. Provide two YYYY-MM-DD dates "
+            "(start date and end date), e.g. 'from 2026-12-17 to 2026-12-25'."
+        )
+    try:
+        start = date.fromisoformat(raw_dates[0])
+        end = date.fromisoformat(raw_dates[1])
+    except ValueError as exc:
+        return f"Invalid calendar date: {exc}"
+    delta = (end - start).days
+    if delta > 0:
+        return f"{delta} day(s) from {start.isoformat()} to {end.isoformat()}."
+    if delta == 0:
+        return f"{start.isoformat()} and {end.isoformat()} are the same day (0 days)."
+    return f"{end.isoformat()} is {-delta} day(s) before {start.isoformat()}."
 
 
 # ---------------------------------------------------------------------------

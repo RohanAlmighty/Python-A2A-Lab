@@ -65,7 +65,7 @@ cp .env.example .env
 | Flag | Description |
 | --- | --- |
 | `--lesson` | Lesson to run via `main.py` (defaults to the latest lesson, `orchestration_a2a`). |
-| `mode` | Subcommand for every lesson: `server` or `client`. |
+| `mode` | Subcommand for every lesson: `server` or `client` (`cancel` or `resubscribe` in Lesson 6). |
 | `prompt` / `question` | Optional positional text for `client` mode (each lesson has a default). |
 | `--provider` | Provider key from `providers.json` (`ollama`, `groq`, or `gemini`). Lessons 4 and 5 only. |
 | `--model` | Model alias from `providers.json` (e.g. `qwen4b`, `qwen8b`, `flash`) or full model name. Lessons 4 and 5 only. |
@@ -76,12 +76,13 @@ cp .env.example .env
 
 - `main.py`: Entry point that runs the latest lesson by default, or any lesson via `--lesson <name>`.
 - `lessons/`: One file per A2A topic. Each file has a `server` mode and a `client` mode. Read and edit these while learning.
-  - `hello_a2a.py`: Minimal A2A server with a `get_current_time` skill, Agent Card discovery at `/.well-known/agent-card.json`, and a single REST message exchange (`POST /message:send`, no LLM).
+  - `hello_a2a.py`: Minimal A2A server with a `get_current_time` skill, Agent Card discovery at `/.well-known/agent-card.json`, and a single REST message exchange (`POST /message:send`, no LLM). It also defines the shared time helpers (`get_current_time`, `current_time_in_zone`), which later lessons import from here.
   - `streaming_a2a.py`: World Clock server with `streaming=True` that streams `TaskStatusUpdateEvent` and `TaskArtifactUpdateEvent` updates live over `POST /message:stream` (SSE, no LLM).
-  - `multiturn_a2a.py`: Date Diff server that asks for a missing start or end date with `TASK_STATE_INPUT_REQUIRED`, and a client that replies on the same `taskId` until the task completes (no LLM).
+  - `multiturn_a2a.py`: Date Diff server that asks for a missing start or end date with `TASK_STATE_INPUT_REQUIRED`, and a client that replies on the same `taskId` until the task completes (no LLM). It also defines the shared `days_between` helper, which later lessons import from here.
   - `routing_a2a.py`: Time Agent (port 9001) and Date Diff Agent (port 9002) in one `server` process, plus an LLM host in `client` mode that picks one specialist from their discovered Agent Cards.
   - `orchestration_a2a.py`: Time Agent (port 9001) and Date Diff Agent (port 9002, no clock) in one `server` process, plus an LLM orchestrator host that chains specialist calls across steps.
-- `config.py`: Shared demo tools (`get_current_time` for the Time Agent and `days_between` for the Date Diff Agent, used by every lesson), shared A2A server/client helpers (`build_agent_card`, `create_a2a_app`, `serve_agent`, `serve_agents`, `FunctionAgentExecutor`, `discover_agent`, `create_rest_client`, `send_text_message`), CLI flags (`add_provider_args`), provider loader (`load_provider`), and direct SDK text generation (`generate_text`) using `google-genai` for Gemini and `openai` for Ollama and Groq.
+  - `cancel_resubscribe_a2a.py`: Progress Job server (port 9001) that streams a 10-step job. `cancel` mode cancels it mid-run with `POST /tasks/{id}:cancel`; `resubscribe` mode drops the stream and reattaches with `/tasks/{id}:subscribe` (no LLM).
+- `config.py`: Shared A2A server/client helpers (`build_agent_card`, `create_a2a_app`, `serve_agent`, `serve_agents`, `FunctionAgentExecutor`, `discover_agent`, `create_rest_client`, `send_text_message`), CLI flags (`add_provider_args`), provider loader (`load_provider`), and direct SDK text generation (`generate_text`) using `google-genai` for Gemini and `openai` for Ollama and Groq.
 - `providers.json`: Provider endpoints, default models, and model aliases.
 - `.env.example`: Template for the local `.env` file.
 
@@ -94,6 +95,7 @@ Each lesson builds on the one before it. Items are checked off after they are te
 - [x] **Multi-turn and `input-required`**: [`lessons/multiturn_a2a.py`](lessons/multiturn_a2a.py). Server asks for a missing start or end date and pauses; client replies on the same task to finish it. Run: `--lesson multiturn_a2a` with `server`, then `client` (answers the agent's questions) or `client "from 2026-12-17 to 2026-12-25"` (one-shot).
 - [x] **Multi-agent routing**: [`lessons/routing_a2a.py`](lessons/routing_a2a.py). Host discovers a Time Agent (port 9001) and a Date Diff Agent (port 9002) and uses an LLM to pick which specialist answers each question. Run: `--lesson routing_a2a` with `server` (ports 9001 and 9002), then `client --provider gemini "from 2026-12-17 to 2026-12-25"`.
 - [x] **Multi-agent orchestration (chaining)**: [`lessons/orchestration_a2a.py`](lessons/orchestration_a2a.py). Host discovers a `Time Agent` (port 9001) and a `Date Diff Agent` (port 9002, no clock) and chains them: it calls `Time Agent` for today's date, then passes both dates to `Date Diff Agent`. Run: `server` and `client --provider gemini "How many days until 2026-12-25?"` (default lesson, no `--lesson` needed).
+- [ ] **Cancel and resubscribe**: [`lessons/cancel_resubscribe_a2a.py`](lessons/cancel_resubscribe_a2a.py). Cancel a running task with `POST /tasks/{id}:cancel`, and reattach to a running task's stream with `/tasks/{id}:subscribe`. Run: `--lesson cancel_resubscribe_a2a` with `server`, then `cancel` or `resubscribe` (no LLM).
 
 ## Lesson Notes
 
@@ -129,6 +131,13 @@ Each lesson builds on the one before it. Items are checked off after they are te
 - Unlike single-agent routing (Lesson 4), the `Date Diff Agent` has no clock (`datetime.now()` is never called) and requires two `YYYY-MM-DD` dates.
 - The host runs a bounded orchestration loop (`MAX_STEPS = 4`): on each step, the LLM sees the discovered Agent Cards, the user question, and prior specialist replies, and outputs a JSON action (`call` a specialist or `final` answer).
 - For *"How many days until 2026-12-25?"*, the host chains `time` → `date_diff` → `final` over A2A REST.
+
+### Cancel and resubscribe
+
+- `client.cancel_task(CancelTaskRequest(id=...))` sends `POST /tasks/{id}:cancel`. The executor's `cancel` method emits `TASK_STATE_CANCELED` through `TaskUpdater.cancel()`, and the SDK then stops the running `execute` coroutine.
+- A client that drops its stream does not stop the job. The server keeps consuming the task in the background, so the task keeps running and its events keep being stored.
+- `client.subscribe(SubscribeToTaskRequest(id=...))` sends `/tasks/{id}:subscribe` and re-attaches to a task that is still running. The first event is the current `Task`, so you see its state before the remaining updates.
+- A task that has already completed or been canceled cannot be resubscribed. The server rejects the request with `UnsupportedOperationError`.
 
 ## License
 

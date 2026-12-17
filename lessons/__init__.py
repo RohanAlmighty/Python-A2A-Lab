@@ -11,6 +11,7 @@ LESSONS: dict[str, str] = {
     "multiturn_a2a": "lessons.multiturn_a2a",
     "routing_a2a": "lessons.routing_a2a",
     "orchestration_a2a": "lessons.orchestration_a2a",
+    "cancel_resubscribe_a2a": "lessons.cancel_resubscribe_a2a",
 }
 
 DEFAULT_LESSON: str = "orchestration_a2a"

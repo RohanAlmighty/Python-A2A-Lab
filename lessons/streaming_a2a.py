@@ -33,9 +33,11 @@ from config import (
     DEFAULT_PORT,
     build_agent_card,
     create_rest_client,
-    current_time_in_zone,
     discover_agent,
     serve_agent,
+)
+from lessons.hello_a2a import (
+    current_time_in_zone,
 )
 
 BASE_URL: str = f"http://{DEFAULT_HOST}:{DEFAULT_PORT}"
@@ -73,9 +75,7 @@ def format_time(timezone_name: str) -> str:
 class WorldClockAgentExecutor(AgentExecutor):
     """Streams current times across multiple timezones using ``TaskUpdater``."""
 
-    async def execute(
-        self, context: RequestContext, event_queue: EventQueue
-    ) -> None:
+    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         """Stream status and artifact updates for each requested timezone.
 
         :param context: Incoming A2A request context.
@@ -121,9 +121,7 @@ class WorldClockAgentExecutor(AgentExecutor):
             )
         )
 
-    async def cancel(
-        self, context: RequestContext, event_queue: EventQueue
-    ) -> None:
+    async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         """Reject task cancellation requests for this demo.
 
         :param context: Cancellation request context.

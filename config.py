@@ -10,15 +10,12 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 import uvicorn
@@ -54,71 +51,6 @@ DEFAULT_MAX_TOKENS: int = 2048
 
 DEFAULT_HOST: str = "127.0.0.1"
 DEFAULT_PORT: int = 9001
-TIMEZONE_PATTERN: re.Pattern[str] = re.compile(r"\b([A-Za-z]+/[A-Za-z_]+)\b")
-UTC_PATTERN: re.Pattern[str] = re.compile(r"\bUTC\b", re.IGNORECASE)
-DATE_PATTERN: re.Pattern[str] = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
-
-
-# ---------------------------------------------------------------------------
-# Shared demo tools (deterministic, no LLM). Every lesson uses these two.
-# ---------------------------------------------------------------------------
-
-
-def current_time_in_zone(timezone_name: str) -> str | None:
-    """Return the current date and time in an IANA timezone.
-
-    :param timezone_name: IANA timezone name such as ``Asia/Kolkata`` or ``UTC``.
-    :return: Timestamp formatted as ``YYYY-MM-DD HH:MM:SS TZ``, or ``None`` if the timezone is unknown.
-    """
-    try:
-        zone = ZoneInfo(timezone_name)
-    except ZoneInfoNotFoundError:
-        return None
-    return datetime.now(zone).strftime("%Y-%m-%d %H:%M:%S %Z")
-
-
-def get_current_time(text: str) -> str:
-    """Answer with the current time in the IANA timezone named in ``text``, or UTC.
-
-    The Time Agent uses this. It has a clock, so it can answer "now" questions.
-
-    :param text: Message text that may contain an IANA timezone such as ``Asia/Kolkata``.
-    :return: Reply sentence with the current time, or a hint if the timezone is unknown.
-    """
-    match = TIMEZONE_PATTERN.search(text)
-    tz_name = match.group(1) if match else "UTC"
-    now_text = current_time_in_zone(tz_name)
-    if now_text is None:
-        return f"Unknown timezone '{tz_name}'. Use an IANA name like 'Asia/Kolkata'."
-    note = "" if match or UTC_PATTERN.search(text) else " (no timezone given, so UTC)"
-    return f"Current time in {tz_name}{note}: {now_text}"
-
-
-def days_between(text: str) -> str:
-    """Count the days between the first two ``YYYY-MM-DD`` dates in ``text``.
-
-    The Date Diff Agent uses this. It has no clock, so it never guesses today's date.
-
-    :param text: Message text containing two ISO dates, start first.
-    :return: Reply sentence with the day difference, or a request for the missing dates.
-    """
-    raw_dates = DATE_PATTERN.findall(text)
-    if len(raw_dates) < 2:
-        return (
-            "I do not know today's date. Provide two YYYY-MM-DD dates "
-            "(start date and end date), e.g. 'from 2026-12-17 to 2026-12-25'."
-        )
-    try:
-        start = date.fromisoformat(raw_dates[0])
-        end = date.fromisoformat(raw_dates[1])
-    except ValueError as exc:
-        return f"Invalid calendar date: {exc}"
-    delta = (end - start).days
-    if delta > 0:
-        return f"{delta} day(s) from {start.isoformat()} to {end.isoformat()}."
-    if delta == 0:
-        return f"{start.isoformat()} and {end.isoformat()} are the same day (0 days)."
-    return f"{end.isoformat()} is {-delta} day(s) before {start.isoformat()}."
 
 
 # ---------------------------------------------------------------------------

@@ -19,14 +19,14 @@ from config import (
     ProviderConfig,
     add_provider_args,
     build_agent_card,
-    days_between,
     discover_agent,
     generate_text,
-    get_current_time,
     load_provider,
     send_text_message,
     serve_agents,
 )
+from lessons.hello_a2a import get_current_time
+from lessons.multiturn_a2a import days_between
 
 TIME_PORT: int = 9001
 DATE_DIFF_PORT: int = 9002
@@ -104,8 +104,7 @@ def build_router_prompt(question: str, cards: dict[str, AgentCard]) -> str:
     :return: Prompt string for the router model.
     """
     lines = [
-        f"- {label}: {card.name}. {card.description}"
-        for label, card in cards.items()
+        f"- {label}: {card.name}. {card.description}" for label, card in cards.items()
     ]
     return "Agents:\n" + "\n".join(lines) + f"\n\nQuestion: {question}"
 
@@ -166,9 +165,7 @@ async def run_client(
             provider_name,
             model,
             temperature=temperature,
-            **(
-                {"max_tokens": max_tokens} if max_tokens is not None else {}
-            ),
+            **({"max_tokens": max_tokens} if max_tokens is not None else {}),
         )
     except ValueError as exc:
         print(f"Config error: {exc}")

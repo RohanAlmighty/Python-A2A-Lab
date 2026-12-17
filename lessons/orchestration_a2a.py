@@ -22,14 +22,14 @@ from config import (
     ProviderConfig,
     add_provider_args,
     build_agent_card,
-    days_between,
     discover_agent,
     generate_text,
-    get_current_time,
     load_provider,
     send_text_message,
     serve_agents,
 )
+from lessons.hello_a2a import get_current_time
+from lessons.multiturn_a2a import days_between
 
 TIME_PORT: int = 9001
 DATE_DIFF_PORT: int = 9002
